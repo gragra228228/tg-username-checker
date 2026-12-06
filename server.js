@@ -16,9 +16,6 @@ const REQUEST_TIMEOUT = 8000; // 8 секунд
 // Встроенный кэш (чтобы не спамить Telegram)
 const checkCache = new Map();
 
-// Утилита: задержка (для защиты от спама)
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 // Утилита: парсинг типа аккаунта
 function parseAccountType(html) {
     if (html.includes('tgme_page_extra')) {
@@ -40,14 +37,12 @@ const server = http.createServer(async (req, res) => {
 
     // --- API ENDPOINT ---
     if (parsedUrl.pathname === '/api/check') {
-        // CORS и заголовки
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.setHeader('Access-Control-Allow-Origin', '*');
 
         const rawUsername = String(parsedUrl.query.username || '').trim();
         const username = rawUsername.replace(/^@/, '');
 
-        // 1. Валидация
         if (!username) {
             res.writeHead(400);
             return res.end(JSON.stringify({ ok: false, error: 'Введите юзернейм.' }));
@@ -60,7 +55,6 @@ const server = http.createServer(async (req, res) => {
             }));
         }
 
-        // 2. Проверка кэша
         const cacheKey = username.toLowerCase();
         const cached = checkCache.get(cacheKey);
         if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
@@ -68,7 +62,6 @@ const server = http.createServer(async (req, res) => {
             return res.end(JSON.stringify({ ok: true, ...cached.data, cached: true }));
         }
 
-        // 3. Запрос к Telegram (с таймаутом)
         try {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
@@ -87,12 +80,11 @@ const server = http.createServer(async (req, res) => {
             clearTimeout(timeoutId);
             const html = await tgResponse.text();
 
-            // 4. Обработка блокировок Cloudflare (Telegram часто банит IP серверов)
             if (tgResponse.status === 403 || html.includes('Just a moment...')) {
                 res.writeHead(403);
                 return res.end(JSON.stringify({ 
                     ok: false, 
-                    error: 'Telegram заблокировал запрос с этого IP. Попробуйте позже или используйте VPN.' 
+                    error: 'Telegram заблокировал запрос с этого IP. Попробуйте позже.' 
                 }));
             }
 
@@ -104,21 +96,13 @@ const server = http.createServer(async (req, res) => {
                 }));
             }
 
-            if (tgResponse.status === 404) {
-                // Иногда 404 возвращается для реально свободных, но давайте проверим HTML
-            }
-
-            // 5. Парсинг результата
             let available = true;
             let type = 'Неизвестно';
 
-            // Если есть классы профиля — ник занят
             if (html.includes('tgme_page_title') || html.includes('tgme_page_extra')) {
                 available = false;
                 type = parseAccountType(html);
-            } 
-            // Если страница пустая, но нет ошибки — свободен
-            else if (html.includes('tgme_page_action') || html.includes('If you have Telegram')) {
+            } else if (html.includes('tgme_page_action') || html.includes('If you have Telegram')) {
                 available = true;
             }
 
@@ -130,7 +114,6 @@ const server = http.createServer(async (req, res) => {
                 checkedAt: new Date().toISOString()
             };
 
-            // Сохраняем в кэш
             checkCache.set(cacheKey, { timestamp: Date.now(), data: resultData });
 
             res.writeHead(200);
@@ -141,7 +124,6 @@ const server = http.createServer(async (req, res) => {
                 res.writeHead(504);
                 return res.end(JSON.stringify({ ok: false, error: 'Telegram не ответил вовремя (таймаут).' }));
             }
-            
             res.writeHead(500);
             return res.end(JSON.stringify({ ok: false, error: 'Внутренняя ошибка сервера: ' + error.message }));
         }
@@ -150,8 +132,6 @@ const server = http.createServer(async (req, res) => {
     // --- FRONTEND (HTML/CSS/JS) ---
     if (parsedUrl.pathname === '/' || parsedUrl.pathname === '/index.html') {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        
-        // Отдаем красивый интерфейс
         return res.end(`
 <!DOCTYPE html>
 <html lang="ru">
@@ -178,272 +158,47 @@ const server = http.createServer(async (req, res) => {
             --warning: #f59e0b;
             --warning-bg: rgba(245, 158, 11, 0.1);
         }
-
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-        }
-
-        body {
-            font-family: 'Inter', sans-serif;
-            background-color: var(--bg-color);
-            background-image: 
-                radial-gradient(circle at 15% 50%, rgba(59, 130, 246, 0.15), transparent 25%),
-                radial-gradient(circle at 85% 30%, rgba(16, 185, 129, 0.15), transparent 25%);
-            color: var(--text-main);
-            min-height: 100vh;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            padding: 20px;
-        }
-
-        .container {
-            width: 100%;
-            max-width: 600px;
-            animation: fadeIn 0.6s ease-out;
-        }
-
-        @keyframes fadeIn {
-            from { opacity: 0; transform: translateY(20px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-
-        .header {
-            text-align: center;
-            margin-bottom: 40px;
-        }
-
-        .header h1 {
-            font-size: 2.5rem;
-            font-weight: 800;
-            letter-spacing: -1px;
-            margin-bottom: 10px;
-            background: linear-gradient(135deg, #fff, #94a3b8);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-        }
-
-        .header p {
-            color: var(--text-muted);
-            font-size: 1rem;
-        }
-
-        .card {
-            background: var(--card-bg);
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
-            border: 1px solid var(--border-color);
-            border-radius: 24px;
-            padding: 32px;
-            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
-        }
-
-        .input-group {
-            display: flex;
-            position: relative;
-            margin-bottom: 24px;
-        }
-
-        .input-prefix {
-            position: absolute;
-            left: 20px;
-            top: 50%;
-            transform: translateY(-50%);
-            color: var(--text-muted);
-            font-size: 1.2rem;
-            font-weight: 600;
-        }
-
-        input[type="text"] {
-            width: 100%;
-            background: rgba(15, 23, 42, 0.6);
-            border: 2px solid var(--border-color);
-            border-radius: 16px;
-            padding: 20px 20px 20px 45px;
-            font-size: 1.2rem;
-            color: var(--text-main);
-            outline: none;
-            transition: all 0.3s ease;
-            font-family: inherit;
-        }
-
-        input[type="text"]:focus {
-            border-color: var(--primary);
-            box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.1);
-        }
-
-        input[type="text"]::placeholder {
-            color: #475569;
-        }
-
-        .btn-check {
-            width: 100%;
-            background: var(--primary);
-            color: white;
-            border: none;
-            border-radius: 16px;
-            padding: 20px;
-            font-size: 1.1rem;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            gap: 10px;
-            font-family: inherit;
-        }
-
-        .btn-check:hover:not(:disabled) {
-            background: var(--primary-hover);
-            transform: translateY(-2px);
-            box-shadow: 0 10px 20px -10px var(--primary);
-        }
-
-        .btn-check:active:not(:disabled) {
-            transform: translateY(0);
-        }
-
-        .btn-check:disabled {
-            opacity: 0.7;
-            cursor: not-allowed;
-        }
-
-        .spinner {
-            display: none;
-            width: 20px;
-            height: 20px;
-            border: 3px solid rgba(255, 255, 255, 0.3);
-            border-radius: 50%;
-            border-top-color: white;
-            animation: spin 1s linear infinite;
-        }
-
-        @keyframes spin {
-            to { transform: rotate(360deg); }
-        }
-
-        .result-container {
-            margin-top: 24px;
-            display: none;
-            animation: slideUp 0.4s ease-out;
-        }
-
-        @keyframes slideUp {
-            from { opacity: 0; transform: translateY(10px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-
-        .result-card {
-            border-radius: 16px;
-            padding: 24px;
-            display: flex;
-            align-items: center;
-            gap: 16px;
-            border: 1px solid transparent;
-        }
-
-        .result-card.success {
-            background: var(--success-bg);
-            border-color: rgba(16, 185, 129, 0.3);
-        }
-
-        .result-card.danger {
-            background: var(--danger-bg);
-            border-color: rgba(239, 68, 68, 0.3);
-        }
-
-        .result-card.warning {
-            background: var(--warning-bg);
-            border-color: rgba(245, 158, 11, 0.3);
-        }
-
-        .result-icon {
-            font-size: 2rem;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            width: 48px;
-            height: 48px;
-            border-radius: 12px;
-            flex-shrink: 0;
-        }
-
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Inter', sans-serif; background-color: var(--bg-color); background-image: radial-gradient(circle at 15% 50%, rgba(59, 130, 246, 0.15), transparent 25%), radial-gradient(circle at 85% 30%, rgba(16, 185, 129, 0.15), transparent 25%); color: var(--text-main); min-height: 100vh; display: flex; justify-content: center; align-items: center; padding: 20px; }
+        .container { width: 100%; max-width: 600px; animation: fadeIn 0.6s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+        .header { text-align: center; margin-bottom: 40px; }
+        .header h1 { font-size: 2.5rem; font-weight: 800; letter-spacing: -1px; margin-bottom: 10px; background: linear-gradient(135deg, #fff, #94a3b8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .header p { color: var(--text-muted); font-size: 1rem; }
+        .card { background: var(--card-bg); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid var(--border-color); border-radius: 24px; padding: 32px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5); }
+        .input-group { display: flex; position: relative; margin-bottom: 24px; }
+        .input-prefix { position: absolute; left: 20px; top: 50%; transform: translateY(-50%); color: var(--text-muted); font-size: 1.2rem; font-weight: 600; }
+        input[type="text"] { width: 100%; background: rgba(15, 23, 42, 0.6); border: 2px solid var(--border-color); border-radius: 16px; padding: 20px 20px 20px 45px; font-size: 1.2rem; color: var(--text-main); outline: none; transition: all 0.3s ease; font-family: inherit; }
+        input[type="text"]:focus { border-color: var(--primary); box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.1); }
+        input[type="text"]::placeholder { color: #475569; }
+        .btn-check { width: 100%; background: var(--primary); color: white; border: none; border-radius: 16px; padding: 20px; font-size: 1.1rem; font-weight: 600; cursor: pointer; transition: all 0.3s ease; display: flex; justify-content: center; align-items: center; gap: 10px; font-family: inherit; }
+        .btn-check:hover:not(:disabled) { background: var(--primary-hover); transform: translateY(-2px); box-shadow: 0 10px 20px -10px var(--primary); }
+        .btn-check:active:not(:disabled) { transform: translateY(0); }
+        .btn-check:disabled { opacity: 0.7; cursor: not-allowed; }
+        .spinner { display: none; width: 20px; height: 20px; border: 3px solid rgba(255, 255, 255, 0.3); border-radius: 50%; border-top-color: white; animation: spin 1s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .result-container { margin-top: 24px; display: none; animation: slideUp 0.4s ease-out; }
+        @keyframes slideUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .result-card { border-radius: 16px; padding: 24px; display: flex; align-items: center; gap: 16px; border: 1px solid transparent; }
+        .result-card.success { background: var(--success-bg); border-color: rgba(16, 185, 129, 0.3); }
+        .result-card.danger { background: var(--danger-bg); border-color: rgba(239, 68, 68, 0.3); }
+        .result-card.warning { background: var(--warning-bg); border-color: rgba(245, 158, 11, 0.3); }
+        .result-icon { font-size: 2rem; display: flex; justify-content: center; align-items: center; width: 48px; height: 48px; border-radius: 12px; flex-shrink: 0; }
         .success .result-icon { background: rgba(16, 185, 129, 0.2); color: var(--success); }
         .danger .result-icon { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
         .warning .result-icon { background: rgba(245, 158, 11, 0.2); color: var(--warning); }
-
-        .result-content h3 {
-            font-size: 1.2rem;
-            margin-bottom: 4px;
-        }
-
-        .result-content p {
-            font-size: 0.95rem;
-            color: var(--text-muted);
-        }
-
-        .badge {
-            display: inline-block;
-            padding: 4px 12px;
-            border-radius: 20px;
-            font-size: 0.8rem;
-            font-weight: 600;
-            margin-top: 8px;
-        }
-
+        .result-content h3 { font-size: 1.2rem; margin-bottom: 4px; }
+        .result-content p { font-size: 0.95rem; color: var(--text-muted); }
+        .badge { display: inline-block; padding: 4px 12px; border-radius: 20px; font-size: 0.8rem; font-weight: 600; margin-top: 8px; }
         .success .badge { background: var(--success); color: #000; }
         .danger .badge { background: var(--danger); color: #fff; }
-
-        .history {
-            margin-top: 32px;
-        }
-
-        .history h4 {
-            font-size: 0.9rem;
-            color: var(--text-muted);
-            margin-bottom: 12px;
-            text-transform: uppercase;
-            letter-spacing: 1px;
-        }
-
-        .history-list {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-        }
-
-        .history-item {
-            background: rgba(255, 255, 255, 0.05);
-            border: 1px solid var(--border-color);
-            padding: 8px 16px;
-            border-radius: 8px;
-            font-size: 0.9rem;
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-
-        .history-item:hover {
-            background: rgba(255, 255, 255, 0.1);
-            border-color: var(--text-muted);
-        }
-
-        .footer {
-            text-align: center;
-            margin-top: 40px;
-            color: var(--text-muted);
-            font-size: 0.85rem;
-        }
-
-        @media (max-width: 480px) {
-            .header h1 { font-size: 2rem; }
-            .card { padding: 24px; }
-            input[type="text"] { font-size: 1rem; padding: 16px 16px 16px 40px; }
-            .input-prefix { left: 16px; font-size: 1rem; }
-            .btn-check { padding: 16px; font-size: 1rem; }
-        }
+        .history { margin-top: 32px; }
+        .history h4 { font-size: 0.9rem; color: var(--text-muted); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 1px; }
+        .history-list { display: flex; flex-wrap: wrap; gap: 8px; }
+        .history-item { background: rgba(255, 255, 255, 0.05); border: 1px solid var(--border-color); padding: 8px 16px; border-radius: 8px; font-size: 0.9rem; cursor: pointer; transition: all 0.2s; }
+        .history-item:hover { background: rgba(255, 255, 255, 0.1); border-color: var(--text-muted); }
+        .footer { text-align: center; margin-top: 40px; color: var(--text-muted); font-size: 0.85rem; }
+        @media (max-width: 480px) { .header h1 { font-size: 2rem; } .card { padding: 24px; } input[type="text"] { font-size: 1rem; padding: 16px 16px 16px 40px; } .input-prefix { left: 16px; font-size: 1rem; } .btn-check { padding: 16px; font-size: 1rem; } }
     </style>
 </head>
 <body>
@@ -452,7 +207,6 @@ const server = http.createServer(async (req, res) => {
             <h1>Telegram Checker</h1>
             <p>Мгновенная проверка занятости юзернейма</p>
         </div>
-
         <div class="card">
             <form id="checkForm">
                 <div class="input-group">
@@ -464,7 +218,6 @@ const server = http.createServer(async (req, res) => {
                     <span id="btnText">Проверить</span>
                 </button>
             </form>
-
             <div class="result-container" id="resultContainer">
                 <div class="result-card" id="resultCard">
                     <div class="result-icon" id="resultIcon"></div>
@@ -475,20 +228,14 @@ const server = http.createServer(async (req, res) => {
                     </div>
                 </div>
             </div>
-
             <div class="history" id="historySection" style="display: none;">
                 <h4>Недавние проверки</h4>
                 <div class="history-list" id="historyList"></div>
             </div>
         </div>
-
-        <div class="footer">
-            Powered by Node.js & Telegram Web
-        </div>
+        <div class="footer">Powered by Node.js & Telegram Web</div>
     </div>
-
     <script>
-        // DOM Elements
         const form = document.getElementById('checkForm');
         const input = document.getElementById('usernameInput');
         const btn = document.getElementById('submitBtn');
@@ -503,35 +250,33 @@ const server = http.createServer(async (req, res) => {
         const historySection = document.getElementById('historySection');
         const historyList = document.getElementById('historyList');
 
-        // State
         let history = JSON.parse(localStorage.getItem('tg_history') || '[]');
 
-        // Init History
         function renderHistory() {
             if (history.length === 0) {
                 historySection.style.display = 'none';
                 return;
             }
             historySection.style.display = 'block';
-            historyList.innerHTML = history.map(item => 
-                `<div class="history-item" onclick="setInput('${item}')">@${item}</div>`
-            ).join('');
+            // ИСПРАВЛЕНО ТУТ: используем склейку строк вместо вложенных кавычек
+            historyList.innerHTML = history.map(function(item) {
+                return '<div class="history-item" onclick="setInput(\\'' + item + '\\')">@' + item + '</div>';
+            }).join('');
         }
 
-        window.setInput = (val) => {
+        window.setInput = function(val) {
             input.value = val;
             form.dispatchEvent(new Event('submit'));
         };
 
         function addToHistory(username) {
-            history = history.filter(h => h !== username);
+            history = history.filter(function(h) { return h !== username; });
             history.unshift(username);
             if (history.length > 5) history.pop();
             localStorage.setItem('tg_history', JSON.stringify(history));
             renderHistory();
         }
 
-        // UI States
         function showLoading() {
             btn.disabled = true;
             spinner.style.display = 'block';
@@ -547,7 +292,7 @@ const server = http.createServer(async (req, res) => {
 
         function showResult(type, title, desc, badgeText) {
             resultContainer.style.display = 'block';
-            resultCard.className = `result-card ${type}`;
+            resultCard.className = 'result-card ' + type;
             
             if (type === 'success') {
                 resultIcon.innerHTML = '✓';
@@ -565,18 +310,15 @@ const server = http.createServer(async (req, res) => {
             resultDesc.textContent = desc;
         }
 
-        // Form Submit
-        form.addEventListener('submit', async (e) => {
+        form.addEventListener('submit', async function(e) {
             e.preventDefault();
-            
-            let username = input.value.trim().replace(/^@/, '');
+            var username = input.value.trim().replace(/^@/, '');
             if (!username) return;
-
             showLoading();
 
             try {
-                const response = await fetch('/api/check?username=' + encodeURIComponent(username));
-                const data = await response.json();
+                var response = await fetch('/api/check?username=' + encodeURIComponent(username));
+                var data = await response.json();
 
                 if (!data.ok) {
                     throw new Error(data.error || 'Ошибка сервера');
@@ -585,9 +327,9 @@ const server = http.createServer(async (req, res) => {
                 addToHistory(data.username);
 
                 if (data.available) {
-                    showResult('success', `@${data.username} свободен`, 'Вы можете зарегистрировать этот юзернейм.', '');
+                    showResult('success', '@' + data.username + ' свободен', 'Вы можете зарегистрировать этот юзернейм.', '');
                 } else {
-                    showResult('danger', `@${data.username} занят`, 'Этот юзернейм уже используется.', data.type);
+                    showResult('danger', '@' + data.username + ' занят', 'Этот юзернейм уже используется.', data.type);
                 }
 
             } catch (error) {
@@ -597,7 +339,6 @@ const server = http.createServer(async (req, res) => {
             }
         });
 
-        // Init
         renderHistory();
     </script>
 </body>
@@ -606,12 +347,10 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    // --- 404 ---
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('404 Not Found');
 });
 
-// Запуск сервера
 server.listen(PORT, () => {
     console.log(`\n========================================`);
     console.log(`🚀 Сервер запущен!`);
